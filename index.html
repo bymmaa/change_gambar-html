@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Konversi Gambar/PDF ke HTML Text</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+
+    <style>
+        :root {
+            --primary: #2563eb;
+            --bg: #f3f4f6;
+            --card: #ffffff;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            min-height: 100vh;
+        }
+
+        .container {
+            background-color: var(--card);
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            width: 100%;
+            max-width: 800px;
+        }
+
+        h1 { text-align: center; color: #1f2937; margin-bottom: 1.5rem; }
+
+        .upload-area {
+            border: 2px dashed #cbd5e1;
+            padding: 2rem;
+            text-align: center;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin-bottom: 20px;
+        }
+
+        .upload-area:hover { border-color: var(--primary); background-color: #eff6ff; }
+
+        input[type="file"] { display: none; }
+
+        .btn {
+            background-color: var(--primary);
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            width: 100%;
+            font-size: 1rem;
+        }
+
+        .btn:disabled { background-color: #94a3b8; cursor: not-allowed; }
+
+        #preview-container {
+            margin: 20px 0;
+            text-align: center;
+            display: none;
+        }
+
+        #preview-image { max-width: 100%; max-height: 300px; border-radius: 6px; }
+
+        .progress-bar {
+            width: 100%;
+            background-color: #e2e8f0;
+            border-radius: 99px;
+            margin: 20px 0;
+            height: 10px;
+            display: none;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background-color: var(--primary);
+            border-radius: 99px;
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+
+        #status-text { text-align: center; font-size: 0.9rem; color: #64748b; margin-bottom: 10px; }
+
+        .result-box {
+            margin-top: 20px;
+            display: none;
+        }
+
+        label { font-weight: bold; display: block; margin-bottom: 5px; }
+
+        textarea {
+            width: 100%;
+            height: 200px;
+            padding: 10px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            font-family: monospace;
+            resize: vertical;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>OCR Converter (Img/PDF ke HTML)</h1>
+    
+    <div class="upload-area" onclick="document.getElementById('fileInput').click()">
+        <p>Klik di sini untuk upload gambar (JPG/PNG) atau PDF</p>
+        <input type="file" id="fileInput" accept="image/png, image/jpeg, application/pdf">
+    </div>
+
+    <div id="preview-container">
+        <p>Preview:</p>
+        <img id="preview-image" alt="Preview">
+        <canvas id="pdf-render" style="display:none; max-width: 100%;"></canvas>
+    </div>
+
+    <div id="status-text">Siap memproses...</div>
+    <div class="progress-bar" id="progressBar">
+        <div class="progress-fill" id="progressFill"></div>
+    </div>
+    
+    <button class="btn" id="convertBtn" onclick="processFile()" disabled>Konversi ke Teks HTML</button>
+
+    <div class="result-box" id="resultBox">
+        <label for="outputHtml">Hasil (Format HTML):</label>
+        <textarea id="outputHtml"></textarea>
+        <button class="btn" style="margin-top: 10px; background-color: #10b981;" onclick="copyResult()">Salin Kode</button>
+    </div>
+</div>
+
+<script>
+    let currentFile = null;
+    
+    // Setup PDF.js Worker
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+
+    // Event Listener Upload
+    document.getElementById('fileInput').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        currentFile = file;
+        document.getElementById('convertBtn').disabled = false;
+        document.getElementById('resultBox').style.display = 'none';
+        
+        // Handle Preview
+        if (file.type === 'application/pdf') {
+            document.getElementById('preview-image').style.display = 'none';
+            document.getElementById('pdf-render').style.display = 'block';
+            renderPDFPreview(file);
+        } else {
+            document.getElementById('pdf-render').style.display = 'none';
+            document.getElementById('preview-image').style.display = 'block';
+            document.getElementById('preview-image').src = URL.createObjectURL(file);
+        }
+        document.getElementById('preview-container').style.display = 'block';
+    });
+
+    // Fungsi Render PDF ke Canvas (Hanya Halaman 1 untuk demo ini)
+    async function renderPDFPreview(file) {
+        const fileReader = new FileReader();
+        fileReader.onload = async function() {
+            const typedarray = new Uint8Array(this.result);
+            const pdf = await pdfjsLib.getDocument(typedarray).promise;
+            const page = await pdf.getPage(1); // Ambil halaman 1
+            
+            const scale = 1.5;
+            const viewport = page.getViewport({scale: scale});
+            const canvas = document.getElementById('pdf-render');
+            const context = canvas.getContext('2d');
+
+            canvas.height = viewport.height;
+            canvas.width = viewport.width;
+
+            await page.render({
+                canvasContext: context,
+                viewport: viewport
+            }).promise;
+        };
+        fileReader.readAsArrayBuffer(file);
+    }
+
+    // Fungsi Utama Proses OCR
+    async function processFile() {
+        if (!currentFile) return;
+
+        const btn = document.getElementById('convertBtn');
+        const pBar = document.getElementById('progressBar');
+        const pFill = document.getElementById('progressFill');
+        const status = document.getElementById('status-text');
+
+        btn.disabled = true;
+        btn.innerText = "Sedang Memproses...";
+        pBar.style.display = 'block';
+
+        let imageSource = currentFile;
+
+        // Jika PDF, kita ambil gambar dari canvas yang sudah dirender
+        if (currentFile.type === 'application/pdf') {
+            const canvas = document.getElementById('pdf-render');
+            imageSource = canvas.toDataURL('image/png');
+        }
+
+        try {
+            const worker = await Tesseract.createWorker('ind+eng'); // Bahasa Indo & Inggris
+            
+            // Logger progress
+            await worker.reinitialize('ind+eng'); // Pastikan bahasa terload
+            
+            // Lakukan OCR
+            const { data: { text } } = await Tesseract.recognize(imageSource, 'ind+eng', {
+                logger: m => {
+                    if (m.status === 'recognizing text') {
+                        const prog = Math.round(m.progress * 100);
+                        pFill.style.width = prog + '%';
+                        status.innerText = `Membaca teks: ${prog}%`;
+                    } else {
+                        status.innerText = m.status;
+                    }
+                }
+            });
+
+            // Format hasil menjadi HTML sederhana
+            const htmlOutput = convertToSimpleHTML(text);
+            
+            document.getElementById('outputHtml').value = htmlOutput;
+            document.getElementById('resultBox').style.display = 'block';
+            await worker.terminate();
+
+        } catch (error) {
+            console.error(error);
+            alert("Terjadi kesalahan saat memproses gambar.");
+        } finally {
+            btn.disabled = false;
+            btn.innerText = "Konversi ke Teks HTML";
+            status.innerText = "Selesai!";
+        }
+    }
+
+    // Fungsi Helper: Ubah teks biasa jadi format HTML dasar
+    function convertToSimpleHTML(text) {
+        // Hapus baris kosong berlebih
+        const cleanText = text.replace(/\n\s*\n/g, '\n');
+        
+        // Split per baris dan bungkus dengan <p>
+        const lines = cleanText.split('\n');
+        let html = '<div class="ocr-content">\n';
+        
+        lines.forEach(line => {
+            if(line.trim() !== "") {
+                html += `  <p>${line.trim()}</p>\n`;
+            }
+        });
+        
+        html += '</div>';
+        return html;
+    }
+
+    function copyResult() {
+        const copyText = document.getElementById("outputHtml");
+        copyText.select();
+        document.execCommand("copy");
+        alert("Kode HTML berhasil disalin!");
+    }
+</script>
+
+</body>
+</html>
